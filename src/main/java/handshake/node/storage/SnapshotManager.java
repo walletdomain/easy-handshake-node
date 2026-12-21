@@ -34,6 +34,10 @@ public final class SnapshotManager {
     private final File dataDir;
     private final File snapDir;
     private volatile int lastSnapshotHeight;
+    private volatile java.util.function.BooleanSupplier enabled = () -> true;
+
+    /** Lets the setting be changed while the node runs: no new snapshot is taken while it answers false. */
+    public void setEnabled(java.util.function.BooleanSupplier enabled) { this.enabled = enabled; }
 
     public SnapshotManager(String dataDir) {
         this.dataDir = new File(dataDir);
@@ -49,6 +53,7 @@ public final class SnapshotManager {
     /** Called between blocks, outside any block batch. Never throws. */
     public void maybeSnapshot(ChainDB db, int height) {
         try {
+            if (!enabled.getAsBoolean()) return;
             if (height % 36 != 1) return;                                      // committed root at height-1 is verified by header(height)
             if (height - Math.max(lastSnapshotHeight, 0) < INTERVAL_BLOCKS) return;
             if (db.blockBatchOpen() || db.hasPendingNameWrites()) return;

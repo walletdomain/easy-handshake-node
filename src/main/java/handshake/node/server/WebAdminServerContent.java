@@ -148,6 +148,12 @@ public final class WebAdminServerContent {
                                         <option value="yes">Yes</option>
                                     </select></label>
                                 <p class="hint">No: any wallet can connect to this node's wallet port (12040) without a key. Yes: wallets must send this node's API key (shown under Access). Applies to new wallet connections right away; wallets already connected stay connected.</p>
+                                <label>Keep a verified database snapshot?
+                                    <select name="snapshot.enabled">
+                                        <option value="yes">Yes</option>
+                                        <option value="no">No</option>
+                                    </select></label>
+                                <p class="hint">A snapshot lets the node recover from database damage without a full resync, but over time it can use as much disk space as the database itself. Turn it off on a small disk. Turning it off deletes the current snapshot within about 30 seconds. The node also drops it by itself when free space falls under a quarter of the database size.</p>
                                 <label>Ping and pong logging
                                     <select name="p2p.log.pings">
                                         <option value="slow">Problems only</option>
@@ -1260,6 +1266,7 @@ public final class WebAdminServerContent {
                     form.elements["miner.address"].value = data["miner.address"] || "";
                     form.elements["socket.requireKey"].value = data["socket.public"] === false ? "yes" : "no";
                     form.elements["p2p.log.pings"].value = data["p2p.log.pings"] || "slow";
+                    form.elements["snapshot.enabled"].value = data["snapshot.enabled"] === false ? "no" : "yes";
                 } catch (e) {
                     $("config-message").textContent = "Failed to load current configuration.";
                     $("config-message").className = "error";
@@ -1364,7 +1371,8 @@ public final class WebAdminServerContent {
                     "rpc.host": form.elements["rpc.host"].value,
                     "miner.address": form.elements["miner.address"].value,
                     "socket.public": form.elements["socket.requireKey"].value === "no",
-                    "p2p.log.pings": form.elements["p2p.log.pings"].value
+                    "p2p.log.pings": form.elements["p2p.log.pings"].value,
+                    "snapshot.enabled": form.elements["snapshot.enabled"].value === "yes"
                 };
 
                 try {

@@ -122,7 +122,7 @@ public class Main {
             PersistentLog.logWarn(dataDir, restoreNote);
         }
         ChainDB db = ChainDB.open(dbPath);
-        db.enableSnapshots(dataDir);
+        db.enableSnapshots(dataDir).setEnabled(config::isSnapshotEnabled);
         System.out.printf("[Main] Chain DB opened: %s (%.1f GB)%n",
                 dbPath, db.getDiskSizeBytes() / 1e9);
         System.out.printf("[Main] Headers: ~%d  Blocks: ~%d  UTXOs: ~%d  Names: ~%d%n",
@@ -326,6 +326,18 @@ public class Main {
                 while (true) {
                     try { Thread.sleep(30_000); } catch (InterruptedException e) { return; }
                     long free = diskMetrics.diskUsable();
+                    // The snapshot is only a convenience: drop it when the setting is off, or when free space is
+                    // under a quarter of the database size (it can grow to a full copy of the database).
+                    handshake.node.storage.SnapshotManager snapMgr = db.snapshots();
+                    if (snapMgr != null && snapMgr.hasSnapshot()) {
+                        if (!config.isSnapshotEnabled()) {
+                            snapMgr.deleteAll();
+                            System.out.println("[Snapshot] Snapshots are turned off: deleted the snapshot to free disk space.");
+                        } else if (free >= 0 && free < db.getDiskSizeBytes() / 4) {
+                            snapMgr.deleteAll();
+                            System.err.printf("[DiskGuard] Only %.1f GB free (under a quarter of the database size): deleted the snapshot to free disk space.%n", free / 1e9);
+                        }
+                    }
                     handshake.node.util.SystemMetrics.DiskLevel lvl = handshake.node.util.SystemMetrics.level(free);
                     if (lvl == handshake.node.util.SystemMetrics.DiskLevel.CRITICAL) {
                         System.err.printf("[DiskGuard] Only %.2f GB free on the data drive -- shutting down cleanly to protect the database. Free up space and restart.%n", free / 1e9);

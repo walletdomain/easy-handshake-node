@@ -155,6 +155,9 @@ public class NodeConfig {
      *  channel is still encrypted and the node still authenticates itself to them). The RPC key is then never
      *  needed by, or shared with, wallets. When false, the socket requires rpc.api.key (if one is set).
      *  Default true; the web admin shows it inverted, as "Require API key for wallets to connect?" (No = true). */
+    /** Keep one verified database snapshot (a hard-link checkpoint) for recovery. It can pin up to a full copy of the
+     *  database on disk over time, so small disks may turn it off. Web admin: "Keep a verified database snapshot?" */
+    public boolean isSnapshotEnabled() { return getBool("snapshot.enabled", true); }
     public boolean isSocketPublic() { return getBool("socket.public", true); }
     /** Most simultaneous wallet connections (handshaking plus established). */
     public int     getSocketMaxClients() { return Math.max(1, getInt("socket.max.clients", 200)); }
