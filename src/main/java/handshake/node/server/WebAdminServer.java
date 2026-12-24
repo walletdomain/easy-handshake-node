@@ -435,6 +435,7 @@ public class WebAdminServer {
         String sysField = "{"
                 + "\"processCpu\":" + pct(m.processCpu()) + ","
                 + "\"systemCpu\":" + pct(m.systemCpu()) + ","
+                + "\"cpuCount\":" + Runtime.getRuntime().availableProcessors() + ","
                 + "\"heapUsed\":" + m.heapUsed() + ",\"heapMax\":" + m.heapMax() + ","
                 + "\"physTotal\":" + m.physTotal() + ",\"physFree\":" + m.physFree() + ","
                 + "\"diskUsable\":" + m.diskUsable() + ",\"diskTotal\":" + m.diskTotal() + ","
