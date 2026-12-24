@@ -1015,7 +1015,7 @@ public final class WebAdminServerContent {
                 const txs = d.txs || [];
                 $("pending-meta").textContent = txs.length === 0
                     ? "No pending transactions right now. This list updates by itself."
-                    : d.count + " pending" + (d.count > txs.length ? " (newest " + txs.length + " shown)" : "") + " - this list updates by itself";
+                    : d.count + " pending" + (d.count > txs.length ? " (newest " + txs.length + " shown)" : "") + " - waiting to be included in a block; this list updates by itself";
                 const box = $("pending-list");
                 box.textContent = "";
                 txs.forEach(t => {

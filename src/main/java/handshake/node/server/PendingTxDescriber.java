@@ -39,7 +39,7 @@ final class PendingTxDescriber {
     /** An output being spent: its address and, if it is a name coin, the name hash. */
     record Prev(int addrVersion, byte[] addrHash, byte[] nameHash) {}
 
-    private static final int MAX_LINES_PER_TX = 5;
+    private static final String UNKNOWN = "an unknown name";
 
     private final String hrp;
     private final Lookup lookup;
@@ -49,58 +49,111 @@ final class PendingTxDescriber {
         this.lookup = lookup;
     }
 
+    /** One covenant output, ready to be shown on its own line or folded into a summary line. */
+    private static final class Entry {
+        int type; String group; String name; long value; String line;
+    }
+
+    private static final int GROUP_FROM = 4;   // this many similar outputs or more become one summary line
+    private static final int MAX_LINES = 6;
+
     List<String> describe(TxParser.ParsedTx tx) {
-        List<String> lines = new ArrayList<>();
-        int covenantOutputs = 0;
+        java.util.Map<String, List<Entry>> groups = new java.util.LinkedHashMap<>();
         long moved = 0;
+        int covenantOutputs = 0;
         for (TxParser.Output o : tx.outputs) {
             moved += o.value;
             if (o.covenant == null || o.covenant.type == TxParser.COV_NONE) continue;
             covenantOutputs++;
-            if (lines.size() < MAX_LINES_PER_TX) lines.add(describeOutput(tx, o));
+            Entry e = describeOutput(tx, o);
+            groups.computeIfAbsent(e.type + "|" + e.group, k -> new ArrayList<>()).add(e);
         }
-        if (covenantOutputs > MAX_LINES_PER_TX) lines.add("and " + (covenantOutputs - MAX_LINES_PER_TX) + " more");
+        List<String> lines = new ArrayList<>();
+        for (List<Entry> g : groups.values()) {
+            if (g.size() < GROUP_FROM) { for (Entry e : g) lines.add(e.line); }
+            else lines.add(summarize(g));
+        }
+        if (lines.size() > MAX_LINES) {
+            int extra = lines.size() - MAX_LINES;
+            lines = new ArrayList<>(lines.subList(0, MAX_LINES));
+            lines.add("and " + extra + " more");
+        }
         if (covenantOutputs == 0) lines.add("Payment: " + hns(moved) + " HNS moved");
         return lines;
     }
 
-    private String describeOutput(TxParser.ParsedTx tx, TxParser.Output o) {
+    /** "Finalizing the transfer of 195 names to hs1q98p9...rhht5v: .a, .b, .c and 192 more" */
+    private String summarize(List<Entry> g) {
+        Entry first = g.get(0);
+        int n = g.size();
+        long total = 0;
+        List<String> known = new ArrayList<>();
+        for (Entry e : g) { total += e.value; if (e.name != null && known.size() < 3) known.add(e.name); }
+        String sample = known.isEmpty() ? "" : ": " + String.join(", ", known) + (n > known.size() ? " and " + (n - known.size()) + " more" : "");
+        String to = first.group.startsWith("to:") ? " to " + first.group.substring(3) : "";
+        switch (first.type) {
+            case TxParser.COV_CLAIM:    return "Claiming " + n + " names" + sample;
+            case TxParser.COV_OPEN:     return "Opening auctions for " + n + " names" + sample;
+            case TxParser.COV_BID:      return "Bidding on " + n + " names, " + hns(total) + " HNS locked in total" + sample;
+            case TxParser.COV_REVEAL:   return "Revealing " + n + " bids, " + hns(total) + " HNS in total" + sample;
+            case TxParser.COV_REDEEM:   return "Taking back " + n + " losing bids, " + hns(total) + " HNS in total" + sample;
+            case TxParser.COV_REGISTER: return "Registering " + n + " names, " + hns(total) + " HNS in total" + sample;
+            case TxParser.COV_UPDATE:   return "Updating the records of " + n + " names" + sample;
+            case TxParser.COV_RENEW:    return "Renewing " + n + " names" + sample;
+            case TxParser.COV_TRANSFER: return "Starting the transfer of " + n + " names" + to + sample;
+            case TxParser.COV_FINALIZE: return "Finalizing the transfer of " + n + " names" + to + sample;
+            case TxParser.COV_REVOKE:   return "Revoking " + n + " names" + sample;
+            default:                    return n + " name transactions";
+        }
+    }
+
+    private Entry describeOutput(TxParser.ParsedTx tx, TxParser.Output o) {
         TxParser.Covenant c = o.covenant;
         byte[] hash = item(c, 0);
         String name = displayName(c, hash);
+        Entry e = new Entry();
+        e.type = c.type; e.value = o.value; e.group = "";
+        e.name = name.equals(UNKNOWN) ? null : name;
         switch (c.type) {
-            case TxParser.COV_CLAIM:    return "Claimed " + name;
-            case TxParser.COV_OPEN:     return "Opened the auction for " + name;
-            case TxParser.COV_BID:      return "Bid on " + name + ", " + hns(o.value) + " HNS locked";
-            case TxParser.COV_REVEAL:   return "Revealed a bid of " + hns(o.value) + " HNS on " + name;
-            case TxParser.COV_REDEEM:   return "Took back a losing bid of " + hns(o.value) + " HNS on " + name;
+            case TxParser.COV_CLAIM:    e.line = "Claiming " + name; break;
+            case TxParser.COV_OPEN:     e.line = "Opening the auction for " + name; break;
+            case TxParser.COV_BID:      e.line = "Bidding on " + name + ", " + hns(o.value) + " HNS locked"; break;
+            case TxParser.COV_REVEAL:   e.line = "Revealing a bid of " + hns(o.value) + " HNS on " + name; break;
+            case TxParser.COV_REDEEM:   e.line = "Taking back a losing bid of " + hns(o.value) + " HNS on " + name; break;
             case TxParser.COV_REGISTER: {
-                String s = "Registered " + name + " for " + hns(o.value) + " HNS";
+                String l = "Registering " + name + " for " + hns(o.value) + " HNS";
                 List<String> recs = handshake.node.server.DnsResource.describe(item(c, 2));
-                return recs.isEmpty() ? s : s + ", records: " + String.join(", ", recs);
+                e.line = recs.isEmpty() ? l : l + ", records: " + String.join(", ", recs);
+                break;
             }
             case TxParser.COV_UPDATE: {
                 byte[] data = item(c, 2);
                 List<String> recs = handshake.node.server.DnsResource.describe(data);
-                if (recs.isEmpty()) return (data == null || data.length <= 1)
-                        ? "Cleared the records of " + name : "Updated the records of " + name;
-                return "Updated the records of " + name + ": " + String.join(", ", recs);
+                if (recs.isEmpty()) e.line = (data == null || data.length <= 1)
+                        ? "Clearing the records of " + name : "Updating the records of " + name;
+                else e.line = "Updating the records of " + name + ": " + String.join(", ", recs);
+                break;
             }
-            case TxParser.COV_RENEW:    return "Renewed " + name;
+            case TxParser.COV_RENEW:    e.line = "Renewing " + name; break;
             case TxParser.COV_TRANSFER: {
                 byte[] ver = item(c, 2), dest = item(c, 3);
                 String from = ownerBefore(tx, hash);
                 String to = (ver != null && ver.length == 1 && dest != null) ? shortAddress(ver[0] & 0xFF, dest) : null;
-                return "Started the transfer of " + name + (from != null ? " from " + from : "") + (to != null ? " to " + to : "");
+                e.group = to != null ? "to:" + to : "";
+                e.line = "Starting the transfer of " + name + (from != null ? " from " + from : "") + (to != null ? " to " + to : "");
+                break;
             }
             case TxParser.COV_FINALIZE: {
                 String from = ownerBefore(tx, hash);
-                return "Finished the transfer of " + name + (from != null ? " from " + from : "")
-                        + " to " + shortAddress(o.addrVersion, o.addrHash);
+                String to = shortAddress(o.addrVersion, o.addrHash);
+                e.group = "to:" + to;
+                e.line = "Finalizing the transfer of " + name + (from != null ? " from " + from : "") + " to " + to;
+                break;
             }
-            case TxParser.COV_REVOKE:   return "Revoked " + name;
-            default:                    return "Name transaction";
+            case TxParser.COV_REVOKE:   e.line = "Revoking " + name; break;
+            default:                    e.line = "Name transaction";
         }
+        return e;
     }
 
     /** The address that owned the name before this transaction: the owner of the name coin it spends. */
@@ -124,7 +177,7 @@ final class PendingTxDescriber {
             if (raw != null) n = new String(raw, StandardCharsets.US_ASCII);
         }
         if (n == null && hash != null) n = lookup.nameByHash(hash);
-        if (n == null) return "an unknown name";
+        if (n == null) return UNKNOWN;
         return "." + safeName(n);
     }
 
