@@ -685,7 +685,16 @@ public class BlockProcessor {
 
         // Step 4: Evict confirmed transactions from mempool
         if (mempool != null) {
+            int pendingBefore = mempool.size();
+            int ours = 0;
+            if (pendingBefore > 0) for (String id : confirmedTxids) if (mempool.contains(id)) ours++;
             mempool.onBlockConnected(confirmedTxids);
+            // One line per block while something is pending, so it is visible whether miners are including our
+            // pending transactions (skipped while the mempool is empty, which includes the initial sync).
+            if (pendingBefore > 0) {
+                System.out.printf("[Mempool] Block %d has %d transactions; %d of them were waiting in our mempool. Pending: %d -> %d%n",
+                        height, confirmedTxids.size(), ours, pendingBefore, mempool.size());
+            }
         }
 
         // NOTE: no db.commit() here anymore -- this used to commit after
@@ -976,7 +985,7 @@ public class BlockProcessor {
                     || (claimState == 3 && !entry.registered);
             if (!validClaimState) {
                 System.err.printf("[BlockProcessor] Invalid CLAIM for name '%s' at height %d "
-                                + "(state=%d, registered=%s) -- skipping, not applying%n",
+                        + "(state=%d, registered=%s) -- skipping, not applying%n",
                         entry.name, height, claimState, entry.registered);
                 return;
             }
@@ -984,8 +993,8 @@ public class BlockProcessor {
             int claimedHeight = extractU32(items, 5);
             if (claimedHeight <= entry.claimed) {
                 System.err.printf("[BlockProcessor] Invalid CLAIM for name '%s' at height %d -- "
-                                + "claimed height %d does not exceed existing %d (also implicitly rejects "
-                                + "the genesis block) -- skipping, not applying%n",
+                        + "claimed height %d does not exceed existing %d (also implicitly rejects "
+                        + "the genesis block) -- skipping, not applying%n",
                         entry.name, height, claimedHeight, entry.claimed);
                 return;
             }
@@ -994,14 +1003,14 @@ public class BlockProcessor {
                 boolean hasOwner = entry.ownerTxid != null && !entry.ownerTxid.isEmpty();
                 if (!hasOwner && claimedHeight != 1) {
                     System.err.printf("[BlockProcessor] Invalid CLAIM for name '%s' at height %d -- "
-                                    + "initial claim must commit to height 1, got %d -- skipping, not applying%n",
+                            + "initial claim must commit to height 1, got %d -- skipping, not applying%n",
                             entry.name, height, claimedHeight);
                     return;
                 }
                 if (hasOwner && height < entry.height + CLAIM_FREQUENCY) {
                     System.err.printf("[BlockProcessor] Invalid CLAIM for name '%s' at height %d -- "
-                                    + "re-claim before CLAIM_FREQUENCY (%d) has elapsed since %d -- "
-                                    + "skipping, not applying%n",
+                            + "re-claim before CLAIM_FREQUENCY (%d) has elapsed since %d -- "
+                            + "skipping, not applying%n",
                             entry.name, height, CLAIM_FREQUENCY, entry.height);
                     return;
                 }
@@ -1048,7 +1057,7 @@ public class BlockProcessor {
                 // this check.
                 if (state != 0 || entry.height != height) {
                     System.err.printf("[BlockProcessor] Invalid OPEN for name '%s' at height %d "
-                                    + "(state=%d, entry.height=%d) -- skipping, not applying%n",
+                            + "(state=%d, entry.height=%d) -- skipping, not applying%n",
                             entry.name, height, state, entry.height);
                     return;
                 }
@@ -1063,7 +1072,7 @@ public class BlockProcessor {
             case COV_BID -> {
                 if (state != 1 || start != entry.height) {
                     System.err.printf("[BlockProcessor] Invalid BID for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height);
                     return;
                 }
@@ -1071,7 +1080,7 @@ public class BlockProcessor {
             case COV_REVEAL -> {
                 if (start != entry.height || state != 2) {
                     System.err.printf("[BlockProcessor] Invalid REVEAL for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height);
                     return;
                 }
@@ -1102,7 +1111,7 @@ public class BlockProcessor {
                         && spentInput.prevIndex == entry.ownerIndex;
                 if (start != entry.height || (state != 3 && state != 4) || spentIsWinner) {
                     System.err.printf("[BlockProcessor] Invalid REDEEM for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d, spentIsWinner=%s) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d, spentIsWinner=%s) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height, spentIsWinner);
                     return;
                 }
@@ -1110,7 +1119,7 @@ public class BlockProcessor {
             case COV_REGISTER -> {
                 if (start != entry.height || state != 3) {
                     System.err.printf("[BlockProcessor] Invalid REGISTER for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height);
                     return;
                 }
@@ -1118,7 +1127,7 @@ public class BlockProcessor {
             case COV_UPDATE -> {
                 if (start != entry.height || state != 3) {
                     System.err.printf("[BlockProcessor] Invalid UPDATE for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height);
                     return;
                 }
@@ -1134,7 +1143,7 @@ public class BlockProcessor {
                 if (start != entry.height || state != 3
                         || height < entry.renewal + TREE_INTERVAL_CONST) {
                     System.err.printf("[BlockProcessor] Invalid RENEW for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d, entry.renewal=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d, entry.renewal=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height, entry.renewal);
                     return;
                 }
@@ -1142,7 +1151,7 @@ public class BlockProcessor {
             case COV_TRANSFER -> {
                 if (start != entry.height || state != 3) {
                     System.err.printf("[BlockProcessor] Invalid TRANSFER for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height);
                     return;
                 }
@@ -1155,7 +1164,7 @@ public class BlockProcessor {
                 if (start != entry.height || state != 3
                         || height < entry.transfer + TRANSFER_LOCKUP) {
                     System.err.printf("[BlockProcessor] Invalid FINALIZE for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d, entry.transfer=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d, entry.transfer=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height, entry.transfer);
                     return;
                 }
@@ -1163,7 +1172,7 @@ public class BlockProcessor {
             case COV_REVOKE -> {
                 if (start != entry.height || state != 3) {
                     System.err.printf("[BlockProcessor] Invalid REVOKE for name '%s' at height %d "
-                                    + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
+                            + "(state=%d, start=%d, entry.height=%d) -- skipping, not applying%n",
                             entry.name, height, state, start, entry.height);
                     return;
                 }

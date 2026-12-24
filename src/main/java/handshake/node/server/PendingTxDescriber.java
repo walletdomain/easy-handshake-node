@@ -94,10 +94,10 @@ final class PendingTxDescriber {
         switch (first.type) {
             case TxParser.COV_CLAIM:    return "Claiming " + n + " names" + sample;
             case TxParser.COV_OPEN:     return "Opening auctions for " + n + " names" + sample;
-            case TxParser.COV_BID:      return "Bidding on " + n + " names, " + hns(total) + " HNS locked in total" + sample;
-            case TxParser.COV_REVEAL:   return "Revealing " + n + " bids, " + hns(total) + " HNS in total" + sample;
-            case TxParser.COV_REDEEM:   return "Taking back " + n + " losing bids, " + hns(total) + " HNS in total" + sample;
-            case TxParser.COV_REGISTER: return "Registering " + n + " names, " + hns(total) + " HNS in total" + sample;
+            case TxParser.COV_BID:      return "Bidding on " + n + " names" + (total > 0 ? ", " + hns(total) + " HNS locked in total" : "") + sample;
+            case TxParser.COV_REVEAL:   return "Revealing " + n + " bids" + (total > 0 ? ", " + hns(total) + " HNS in total" : "") + sample;
+            case TxParser.COV_REDEEM:   return "Taking back " + n + " losing bids" + (total > 0 ? ", " + hns(total) + " HNS in total" : "") + sample;
+            case TxParser.COV_REGISTER: return "Registering " + n + " names" + (total > 0 ? ", " + hns(total) + " HNS in total" : "") + sample;
             case TxParser.COV_UPDATE:   return "Updating the records of " + n + " names" + sample;
             case TxParser.COV_RENEW:    return "Renewing " + n + " names" + sample;
             case TxParser.COV_TRANSFER: return "Starting the transfer of " + n + " names" + to + sample;
@@ -121,7 +121,7 @@ final class PendingTxDescriber {
             case TxParser.COV_REVEAL:   e.line = "Revealing a bid of " + hns(o.value) + " HNS on " + name; break;
             case TxParser.COV_REDEEM:   e.line = "Taking back a losing bid of " + hns(o.value) + " HNS on " + name; break;
             case TxParser.COV_REGISTER: {
-                String l = "Registering " + name + " for " + hns(o.value) + " HNS";
+                String l = o.value > 0 ? "Registering " + name + " for " + hns(o.value) + " HNS" : "Registering " + name;
                 List<String> recs = handshake.node.server.DnsResource.describe(item(c, 2));
                 e.line = recs.isEmpty() ? l : l + ", records: " + String.join(", ", recs);
                 break;
