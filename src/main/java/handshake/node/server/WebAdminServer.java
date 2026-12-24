@@ -133,6 +133,7 @@ public class WebAdminServer {
         server.createContext("/api/peers", guarded(this::handlePeers));
         server.createContext("/api/peertable", guarded(this::handlePeerTable));
         server.createContext("/api/mempool", this::handleMempool);
+        server.createContext("/api/pending", guarded(this::handlePending));
         server.createContext("/api/bans", guarded(this::handleBans));
         server.createContext("/api/bans/unban", guarded(this::handleUnban));
         server.createContext("/api/bans/clear", guarded(this::handleClearBans));
@@ -426,8 +427,8 @@ public class WebAdminServer {
         UrkelTreeMismatchException halt = (chainSync != null) ? chainSync.haltedDueToTreeMismatch() : null;
         String haltedField = (halt != null)
                 ? "{\"height\":" + halt.height
-                + ",\"claimedRoot\":\"" + jsonEscape(toHex(halt.claimedRoot))
-                + "\",\"computedRoot\":\"" + jsonEscape(toHex(halt.computedRoot)) + "\"}"
+                    + ",\"claimedRoot\":\"" + jsonEscape(toHex(halt.claimedRoot))
+                    + "\",\"computedRoot\":\"" + jsonEscape(toHex(halt.computedRoot)) + "\"}"
                 : "null";
 
         handshake.node.util.SystemMetrics.Snapshot m = metrics.snapshot();
@@ -548,32 +549,32 @@ public class WebAdminServer {
             if (!first) sb.append(",");
             first = false;
             sb.append("{")
-                    .append("\"ip\":\"").append(jsonEscape(r.ip)).append("\",")
-                    .append("\"port\":").append(r.port).append(",")
-                    .append("\"label\":\"").append(jsonEscape(r.label == null ? "" : r.label)).append("\",")
-                    .append("\"source\":\"").append(jsonEscape(r.source == null ? "" : r.source)).append("\",")
-                    .append("\"seed\":").append(r.isSeed).append(",")
-                    .append("\"hasKey\":").append(r.hasBrontideKey()).append(",")
-                    .append("\"score\":").append(r.score).append(",")
-                    .append("\"state\":\"").append(state).append("\",")
-                    .append("\"direction\":\"").append(dir == null ? "" : dir).append("\",")
-                    .append("\"transport\":\"").append(transports.getOrDefault(r.ip, "")).append("\",")
-                    .append(pushMode ? "\"backoffUntil\":" : "\"backoffMs\":")
-                    .append(pushMode ? Math.max(0L, r.backoffUntil) : Math.max(0L, r.backoffUntil - now)).append(",")
-                    .append("\"banReason\":\"").append(jsonEscape(r.banReason == null ? "" : r.banReason)).append("\",")
-                    .append("\"banTime\":").append(r.banTime).append(",")
-                    .append("\"successes\":").append(r.successCount).append(",")
-                    .append("\"failures\":").append(r.failureCount).append(",")
-                    .append("\"validData\":").append(r.validDataCount).append(",")
-                    .append("\"invalidData\":").append(r.invalidDataCount).append(",")
-                    .append("\"lastSuccess\":").append(r.lastSuccessTime).append(",")
-                    .append("\"lastFailure\":").append(r.lastFailureTime).append(",")
-                    .append("\"failure\":\"").append(jsonEscape(r.lastFailureReason == null ? "" : r.lastFailureReason)).append("\",")
-                    .append("\"failureKind\":\"").append(jsonEscape(PeerTable.failureKind(r.lastFailureReason))).append("\",")
-                    .append("\"agent\":\"").append(jsonEscape(r.lastAgent == null ? "" : r.lastAgent)).append("\",")
-                    .append("\"height\":").append(r.lastHeight).append(",")
-                    .append("\"latencyMs\":").append(Math.round(r.avgLatencyMs)).append(",")
-                    .append("\"penalties\":[");
+              .append("\"ip\":\"").append(jsonEscape(r.ip)).append("\",")
+              .append("\"port\":").append(r.port).append(",")
+              .append("\"label\":\"").append(jsonEscape(r.label == null ? "" : r.label)).append("\",")
+              .append("\"source\":\"").append(jsonEscape(r.source == null ? "" : r.source)).append("\",")
+              .append("\"seed\":").append(r.isSeed).append(",")
+              .append("\"hasKey\":").append(r.hasBrontideKey()).append(",")
+              .append("\"score\":").append(r.score).append(",")
+              .append("\"state\":\"").append(state).append("\",")
+              .append("\"direction\":\"").append(dir == null ? "" : dir).append("\",")
+              .append("\"transport\":\"").append(transports.getOrDefault(r.ip, "")).append("\",")
+              .append(pushMode ? "\"backoffUntil\":" : "\"backoffMs\":")
+              .append(pushMode ? Math.max(0L, r.backoffUntil) : Math.max(0L, r.backoffUntil - now)).append(",")
+              .append("\"banReason\":\"").append(jsonEscape(r.banReason == null ? "" : r.banReason)).append("\",")
+              .append("\"banTime\":").append(r.banTime).append(",")
+              .append("\"successes\":").append(r.successCount).append(",")
+              .append("\"failures\":").append(r.failureCount).append(",")
+              .append("\"validData\":").append(r.validDataCount).append(",")
+              .append("\"invalidData\":").append(r.invalidDataCount).append(",")
+              .append("\"lastSuccess\":").append(r.lastSuccessTime).append(",")
+              .append("\"lastFailure\":").append(r.lastFailureTime).append(",")
+              .append("\"failure\":\"").append(jsonEscape(r.lastFailureReason == null ? "" : r.lastFailureReason)).append("\",")
+              .append("\"failureKind\":\"").append(jsonEscape(PeerTable.failureKind(r.lastFailureReason))).append("\",")
+              .append("\"agent\":\"").append(jsonEscape(r.lastAgent == null ? "" : r.lastAgent)).append("\",")
+              .append("\"height\":").append(r.lastHeight).append(",")
+              .append("\"latencyMs\":").append(Math.round(r.avgLatencyMs)).append(",")
+              .append("\"penalties\":[");
             boolean fp = true;
             for (String pen : PeerTable.get().recentPenalties(r)) {
                 if (!fp) sb.append(",");
@@ -594,6 +595,27 @@ public class WebAdminServer {
                 return;
             }
             respondJson(ex, 200, buildMempoolJson());
+        } finally {
+            ex.close();
+        }
+    }
+
+    private volatile PendingFeed pendingFeed;
+
+    /** The pending transactions in plain English, for the "Pending transactions" tab. Read-only. */
+    private void handlePending(HttpExchange ex) throws IOException {
+        try {
+            if (!ex.getRequestMethod().equals("GET")) {
+                ex.sendResponseHeaders(405, -1);
+                return;
+            }
+            Mempool m = mempool;
+            if (m == null) { respondJson(ex, 200, "{\"updated\":0,\"height\":0,\"count\":0,\"txs\":[]}"); return; }
+            PendingFeed f = pendingFeed;
+            if (f == null) { f = new PendingFeed(db, m); pendingFeed = f; }
+            respondJson(ex, 200, f.json());
+        } catch (RuntimeException e) {
+            respondJson(ex, 500, "{\"error\":\"Could not read the pending transactions\"}");
         } finally {
             ex.close();
         }

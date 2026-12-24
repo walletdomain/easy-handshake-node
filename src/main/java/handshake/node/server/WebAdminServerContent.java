@@ -112,9 +112,12 @@ public final class WebAdminServerContent {
                         </div>
                     </section>
 
-                    <section class="pane logs">
+                    <section class="pane logs" id="pane-logs">
                         <div class="pane-head">
-                            <h2>Live log</h2>
+                            <div class="tabs" role="tablist">
+                                <button id="tab-log" type="button" class="tab on" role="tab" aria-selected="true">Live log</button>
+                                <button id="tab-pending" type="button" class="tab" role="tab" aria-selected="false">Pending transactions<span id="pending-badge"></span></button>
+                            </div>
                             <div class="log-tools">
                                 <input id="log-filter" type="search" placeholder="Filter" aria-label="Filter log lines" spellcheck="false">
                                 <span class="lvl" role="radiogroup" aria-label="Log level">
@@ -128,6 +131,10 @@ public final class WebAdminServerContent {
                             </div>
                         </div>
                         <div id="log" class="log" role="log" aria-live="off" tabindex="0"></div>
+                        <div id="pending" class="log pending" tabindex="0">
+                            <div id="pending-meta" class="pending-meta">Loading...</div>
+                            <div id="pending-list"></div>
+                        </div>
                         <button id="log-jump" type="button" class="jump" hidden></button>
                     </section>
                 </main>
@@ -384,6 +391,20 @@ public final class WebAdminServerContent {
             .log .ln.err .tg { color: inherit; }
             .log .ln.warn { color: var(--warn); }
             .log .ln.warn .tg { color: inherit; }
+            /* live log / pending transactions tabs */
+            .tabs { display: inline-flex; gap: 1rem; }
+            .tab { background: none; color: var(--muted); border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 0 0 0.1rem; font-size: 0.95rem; font-weight: 650; }
+            .tab:hover { filter: none; color: var(--body); }
+            .tab.on { color: var(--ink); border-bottom-color: var(--accent); }
+            #pending-badge { color: var(--accent); font-weight: 600; margin-left: 0.3rem; }
+            .logs.show-pending .log-tools, .logs.show-pending #log, .logs.show-pending #log-jump { display: none; }
+            .logs:not(.show-pending) #pending { display: none; }
+            .pending { font-family: inherit; font-size: 0.88rem; line-height: 1.45; padding: 0; }
+            .pending-meta { padding: 0.5rem 0.7rem; color: var(--muted); font-size: 0.82rem; border-bottom: 1px solid var(--line); }
+            .ptx { padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); }
+            .ptx:last-child { border-bottom: 0; }
+            .ptx-line { color: var(--ink); overflow-wrap: anywhere; }
+            .ptx-info { color: var(--muted); font-size: 0.76rem; margin-top: 0.1rem; }
             .jump { position: absolute; right: 1.5rem; bottom: 1.4rem; box-shadow: 0 2px 8px rgba(0,0,0,0.25); }
 
             /* controls */
@@ -713,6 +734,7 @@ public final class WebAdminServerContent {
                     if (b) onPeerFilter(b.dataset.f);
                 });
                 setupLogControls();
+                setupPendingTab();
                 setupRpcPanel();
                 connectLive();
                 setInterval(tickBackoffs, 1000);
@@ -948,6 +970,70 @@ public final class WebAdminServerContent {
                 $("t-pool").title = "Minimum relay fee: " + (d.minRelayFeeRate / 1000000) + " HNS/kB";
                 const pct = d.maxBytes > 0 ? d.bytes * 100 / d.maxBytes : 0;
                 $("mempool-fill").style.width = Math.max(pct > 0 ? 1 : 0, pct) + "%";
+                $("pending-badge").textContent = d.count > 0 ? "(" + fmtNum(d.count) + ")" : "";
+            }
+
+            /* ---- pending transactions tab (plain English) ----------------------- */
+
+            let pendingTimer = null;
+
+            function setupPendingTab() {
+                $("tab-log").addEventListener("click", () => showLogTab("log"));
+                $("tab-pending").addEventListener("click", () => showLogTab("pending"));
+            }
+
+            function showLogTab(which) {
+                const p = which === "pending";
+                $("pane-logs").classList.toggle("show-pending", p);
+                $("tab-log").classList.toggle("on", !p);
+                $("tab-pending").classList.toggle("on", p);
+                $("tab-log").setAttribute("aria-selected", String(!p));
+                $("tab-pending").setAttribute("aria-selected", String(p));
+                if (pendingTimer) { clearInterval(pendingTimer); pendingTimer = null; }
+                if (p) { loadPending(); pendingTimer = setInterval(loadPending, 3000); }
+            }
+
+            async function loadPending() {
+                try {
+                    const r = await fetch("/api/pending", { cache: "no-store" });
+                    if (!r.ok) throw new Error(String(r.status));
+                    renderPending(await r.json());
+                } catch (e) {
+                    $("pending-meta").textContent = "Could not read the pending transactions.";
+                }
+            }
+
+            function pendingAgo(sec) {
+                const d = Math.max(0, Math.floor(Date.now() / 1000) - sec);
+                if (d < 60) return d + " s ago";
+                if (d < 3600) return Math.floor(d / 60) + " min ago";
+                return Math.floor(d / 3600) + " h ago";
+            }
+
+            /* Everything from the node is shown as plain text (textContent), never as HTML. */
+            function renderPending(d) {
+                const txs = d.txs || [];
+                $("pending-meta").textContent = txs.length === 0
+                    ? "No pending transactions right now. This list updates by itself."
+                    : d.count + " pending" + (d.count > txs.length ? " (newest " + txs.length + " shown)" : "") + " - this list updates by itself";
+                const box = $("pending-list");
+                box.textContent = "";
+                txs.forEach(t => {
+                    const row = document.createElement("div");
+                    row.className = "ptx";
+                    row.title = t.txid;
+                    (t.lines || []).forEach(l => {
+                        const e = document.createElement("div");
+                        e.className = "ptx-line";
+                        e.textContent = l;
+                        row.appendChild(e);
+                    });
+                    const info = document.createElement("div");
+                    info.className = "ptx-info";
+                    info.textContent = pendingAgo(t.time) + " | fee " + t.fee + " HNS | " + String(t.txid).slice(0, 12) + "...";
+                    row.appendChild(info);
+                    box.appendChild(row);
+                });
             }
 
             /* ---- peers ---------------------------------------------------------- */

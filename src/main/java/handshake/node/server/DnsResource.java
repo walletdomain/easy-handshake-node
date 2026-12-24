@@ -206,6 +206,61 @@ public class DnsResource {
         out.write(v & 0xFF);
     }
 
+    /**
+     * Plain-English one-liners for the records in a Resource blob, for the public pending-transactions panel
+     * (for example "NS ns1.example.", "A 1.2.3.4", "TXT hello"). Each text is capped at 80 characters and has every
+     * control character replaced, because record contents are chosen by whoever owns the name.
+     * Returns an empty list for empty, unknown-version or unparseable data.
+     */
+    public static java.util.List<String> describe(byte[] data) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (data == null || data.length < 2) return out;
+        try {
+            int[] pos = {0};
+            if ((data[pos[0]++] & 0xFF) != 0) return out;
+            while (pos[0] < data.length && out.size() < 20) {
+                int type = data[pos[0]++] & 0xFF;
+                String line;
+                switch (type) {
+                    case TYPE_DS: {
+                        int keyTag = readU16BE(data, pos);
+                        pos[0] += 2; // algorithm, digest type
+                        int digestLen = data[pos[0]++] & 0xFF;
+                        readBytes(data, pos, digestLen);
+                        line = "DS (key tag " + keyTag + ")";
+                        break;
+                    }
+                    case TYPE_NS:     line = "NS " + readName(data, pos); break;
+                    case TYPE_GLUE4:  { String ns = readName(data, pos); line = "NS " + ns + " (" + readIPv4(data, pos) + ")"; break; }
+                    case TYPE_GLUE6:  { String ns = readName(data, pos); line = "NS " + ns + " (" + readIPv6(data, pos) + ")"; break; }
+                    case TYPE_SYNTH4: line = "A " + readIPv4(data, pos); break;
+                    case TYPE_SYNTH6: line = "AAAA " + readIPv6(data, pos); break;
+                    case TYPE_TXT: {
+                        int count = data[pos[0]++] & 0xFF;
+                        StringBuilder sb = new StringBuilder("TXT");
+                        for (int i = 0; i < count; i++) {
+                            int len = data[pos[0]++] & 0xFF;
+                            sb.append(' ').append(new String(readBytes(data, pos, len), java.nio.charset.StandardCharsets.UTF_8));
+                        }
+                        line = sb.toString();
+                        break;
+                    }
+                    default: return out; // unknown record type: stop, as hsd does
+                }
+                StringBuilder clean = new StringBuilder();
+                for (int i = 0; i < line.length() && clean.length() < 80; i++) {
+                    char c = line.charAt(i);
+                    clean.append(c < 0x20 || c == 0x7f || Character.isISOControl(c) ? '?' : c);
+                }
+                if (line.length() > 80) clean.append("...");
+                out.add(clean.toString());
+            }
+        } catch (Exception e) {
+            // unparseable: report what we have so far
+        }
+        return out;
+    }
+
     /** Decodes a Resource blob into a JSON string matching real hsd's
      *  {"records": [...]} shape exactly. Returns "{"records":[]}" for
      *  anything unparseable, rather than throwing -- a malformed or
