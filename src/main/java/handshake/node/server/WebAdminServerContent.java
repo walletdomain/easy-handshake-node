@@ -70,7 +70,7 @@ public final class WebAdminServerContent {
                 <section class="tiles" aria-label="Resources">
                     <div class="tile" id="t-cpu">
                         <svg class="gauge" viewBox="0 0 100 62" aria-hidden="true"><path class="track" d="M10 54 A40 40 0 0 1 90 54" pathLength="100"/><path class="fill" d="M10 54 A40 40 0 0 1 90 54" pathLength="100" stroke-dasharray="0 100"/></svg>
-                        <div class="tile-body"><div class="tile-title" id="cpu-title">CPU</div><div class="cpu-line">Machine usage: <b id="cpu-machine">...</b></div><div class="cpu-line">Node usage: <b id="cpu-node">...</b></div></div>
+                        <div class="tile-body"><div class="tile-title" id="cpu-title">CPU</div><div class="tile-val" id="cpu-val">...</div><div class="tile-sub" id="cpu-sub">in use</div></div>
                     </div>
                     <div class="tile" id="t-mem">
                         <svg class="gauge" viewBox="0 0 100 62" aria-hidden="true"><path class="track" d="M10 54 A40 40 0 0 1 90 54" pathLength="100"/><path class="fill" d="M10 54 A40 40 0 0 1 90 54" pathLength="100" stroke-dasharray="0 100"/></svg>
@@ -316,8 +316,6 @@ public final class WebAdminServerContent {
             .tile-title { color: var(--muted); font-size: 0.8rem; }
             .tile-val { color: var(--ink); font-size: 1.35rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; }
             .tile-val small { font-size: 0.78rem; font-weight: 500; color: var(--muted); letter-spacing: 0; }
-            .cpu-line { color: var(--muted); font-size: 0.78rem; line-height: 1.5; white-space: nowrap; }
-            .cpu-line b { color: var(--ink); font-size: 0.95rem; font-weight: 650; }
             #cpu-title { white-space: nowrap; }
             .tile-sub { color: var(--muted); font-size: 0.78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
             .gauge { width: 84px; height: 52px; flex: none; }
@@ -903,15 +901,14 @@ public final class WebAdminServerContent {
                 // gauges
                 const s = d.system;
                 if (s) {
-                    // The node is part of the machine, so its share can never be higher than the machine's; the two
-                    // readings come from separate counters and can differ by a few points at low load.
-                    const mach = s.systemCpu;
-                    const node = s.processCpu === null ? null : (mach === null ? s.processCpu : Math.min(s.processCpu, mach));
+                    // One number: how busy the whole machine is (the node is part of it). If the JDK cannot report the
+                    // machine figure, fall back to the node's own share.
+                    const cpu = s.systemCpu !== null ? s.systemCpu : s.processCpu;
                     $("cpu-title").textContent = s.cpuCount > 0 ? "CPU (" + s.cpuCount + " processors)" : "CPU";
-                    $("cpu-machine").textContent = mach === null ? "n/a" : mach.toFixed(0) + "%";
-                    $("cpu-node").textContent = node === null ? "n/a" : node.toFixed(0) + "%";
-                    if (node === null) setGauge("t-cpu", 0);
-                    else setGauge("t-cpu", node, node >= 95 ? "warn" : "ok");
+                    $("cpu-val").textContent = cpu === null ? "n/a" : cpu.toFixed(0) + "%";
+                    $("cpu-sub").textContent = s.systemCpu !== null ? "in use" : "used by the node";
+                    if (cpu === null) setGauge("t-cpu", 0);
+                    else setGauge("t-cpu", cpu, cpu >= 95 ? "warn" : "ok");
                     const heapPct = s.heapMax > 0 ? s.heapUsed * 100 / s.heapMax : 0;
                     $("mem-val").textContent = gb(s.heapUsed) + " GB";
                     $("mem-sub").textContent = "of " + gb(s.heapMax) + " GB heap";
