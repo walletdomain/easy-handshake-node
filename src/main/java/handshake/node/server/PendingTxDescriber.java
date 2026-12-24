@@ -178,7 +178,7 @@ final class PendingTxDescriber {
         }
         if (n == null && hash != null) n = lookup.nameByHash(hash);
         if (n == null) return UNKNOWN;
-        return "." + safeName(n);
+        return "." + readable(safeName(n));
     }
 
     /** Names are limited to a-z, 0-9, hyphen and underscore; anything else is shown as a question mark. */
@@ -189,6 +189,73 @@ final class PendingTxDescriber {
             boolean ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
             sb.append(ok ? ch : '?');
         }
+        return sb.toString();
+    }
+
+    /**
+     * Shows an international name the way its owner typed it: ".xn--i-7iq" becomes ".i\u2764" (emoji and symbols
+     * included). To keep look-alike tricks out, the readable form is used only if every character is an ordinary
+     * visible one (no control, invisible, direction-changing, unassigned or private-use characters). A name that
+     * contains letters, which could imitate another name, keeps its xn-- form in brackets after it. Anything
+     * that does not decode cleanly is shown in its xn-- form unchanged.
+     */
+    static String readable(String ascii) {
+        if (!ascii.regionMatches(true, 0, "xn--", 0, 4)) return ascii;
+        String uni = punycodeDecode(ascii.substring(4));
+        if (uni == null || uni.isEmpty() || uni.codePointCount(0, uni.length()) > 63) return ascii;
+        boolean hasLetter = false;
+        for (int i = 0; i < uni.length(); ) {
+            int cp = uni.codePointAt(i);
+            i += Character.charCount(cp);
+            int t = Character.getType(cp);
+            boolean bad = t == Character.CONTROL || t == Character.UNASSIGNED || t == Character.PRIVATE_USE
+                    || t == Character.SURROGATE || t == Character.LINE_SEPARATOR || t == Character.PARAGRAPH_SEPARATOR
+                    || t == Character.SPACE_SEPARATOR || (t == Character.FORMAT && cp != 0x200D); // keep only the joiner used in emoji
+            if (bad) return ascii;
+            if (Character.isLetter(cp)) hasLetter = true;
+        }
+        return hasLetter ? uni + " (" + ascii + ")" : uni;
+    }
+
+    /** RFC 3492 Punycode decoding of the part after "xn--"; null if it is not valid. */
+    static String punycodeDecode(String in) {
+        final int BASE = 36, TMIN = 1, TMAX = 26, SKEW = 38, DAMP = 700;
+        List<Integer> out = new ArrayList<>();
+        int n = 128, i = 0, bias = 72;
+        int delim = in.lastIndexOf('-');
+        int idx = 0;
+        if (delim >= 0) {
+            for (int j = 0; j < delim; j++) { char c = in.charAt(j); if (c >= 0x80) return null; out.add((int) c); }
+            idx = delim + 1;
+        }
+        while (idx < in.length()) {
+            int oldi = i, w = 1;
+            for (int k = BASE; ; k += BASE) {
+                if (idx >= in.length()) return null;
+                char c = Character.toLowerCase(in.charAt(idx++));
+                int digit = (c >= 'a' && c <= 'z') ? c - 'a' : (c >= '0' && c <= '9') ? c - '0' + 26 : -1;
+                if (digit < 0 || digit > (Integer.MAX_VALUE - i) / w) return null;
+                i += digit * w;
+                int t = k <= bias ? TMIN : (k >= bias + TMAX ? TMAX : k - bias);
+                if (digit < t) break;
+                if (w > Integer.MAX_VALUE / (BASE - t)) return null;
+                w *= BASE - t;
+            }
+            int points = out.size() + 1;
+            int delta = oldi == 0 ? (i - oldi) / DAMP : (i - oldi) / 2;
+            delta += delta / points;
+            int k = 0;
+            while (delta > ((BASE - TMIN) * TMAX) / 2) { delta /= BASE - TMIN; k += BASE; }
+            bias = k + (BASE * delta) / (delta + SKEW);
+            if (i / points > Integer.MAX_VALUE - n) return null;
+            n += i / points;
+            i %= points;
+            if (!Character.isValidCodePoint(n)) return null;
+            out.add(i, n);
+            i++;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int cp : out) sb.appendCodePoint(cp);
         return sb.toString();
     }
 
