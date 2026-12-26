@@ -477,6 +477,9 @@ public class RpcServer {
         return miningService;
     }
 
+    /** The shared mining service (created on first use); used by the Stratum server. */
+    public MiningService miningService() throws RpcException { return mining(); }
+
     private String submitWork(String params) throws RpcException {
         List<String> pl = parseParamList(params);
         if (pl.isEmpty() || pl.size() > 2) throw new RpcException(-1, "submitwork ( \"data\" \"mask\" )");
@@ -1273,7 +1276,7 @@ public class RpcServer {
         if (!pl.isEmpty()) {
             String f = pl.get(0).trim();
             if (f.startsWith("{")) {
-                java.util.LinkedHashMap<String, String> o = parseObjectParam(params, 0);
+                LinkedHashMap<String, String> o = parseObjectParam(params, 0);
                 addr = unquote(o.get("address"));
                 flags = unquote(o.get("coinbaseflags"));
                 if (o.get("mode") != null) mode = unquote(o.get("mode"));
@@ -1338,8 +1341,8 @@ public class RpcServer {
             BlockTemplates.Included it = t.txs.get(i);
             if (i > 0) txs.append(',');
             txs.append("{\"data\":\"").append(hex(it.raw)).append("\",\"txid\":\"").append(hex(it.txid))
-                    .append("\",\"hash\":\"").append(hex(it.wtxid)).append("\",\"depends\":").append(it.depends.toString().replace(" ", ""))
-                    .append(",\"fee\":").append(it.fee).append(",\"sigops\":0,\"weight\":").append(it.weight).append('}');
+               .append("\",\"hash\":\"").append(hex(it.wtxid)).append("\",\"depends\":").append(it.depends.toString().replace(" ", ""))
+               .append(",\"fee\":").append(it.fee).append(",\"sigops\":0,\"weight\":").append(it.weight).append('}');
         }
         txs.append(']');
         String flagsHex = hex((flags != null ? flags : config.getMinerCoinbaseFlags()).getBytes(StandardCharsets.UTF_8));
@@ -1825,7 +1828,7 @@ public class RpcServer {
      */
     private String createRawTransaction(String params) throws RpcException {
         List<String> inputSpecs = parseStringArrayParam(params, 0);
-        java.util.LinkedHashMap<String, String> outputSpecs = parseObjectParam(params, 1);
+        LinkedHashMap<String, String> outputSpecs = parseObjectParam(params, 1);
         int locktime = 0;
         List<String> rawParamList = parseParamList(params);
         if (rawParamList.size() > 2) {
@@ -1838,7 +1841,7 @@ public class RpcServer {
 
         List<TxParser.Input> inputs = new ArrayList<>();
         for (String spec : inputSpecs) {
-            java.util.LinkedHashMap<String, String> fields = parseObjectParam("[" + spec + "]", 0);
+            LinkedHashMap<String, String> fields = parseObjectParam("[" + spec + "]", 0);
             String txidRaw = fields.get("txid");
             String voutRaw = fields.get("vout");
             if (txidRaw == null || voutRaw == null)
@@ -1855,7 +1858,7 @@ public class RpcServer {
         }
 
         List<TxParser.Output> outputs = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (var entry : outputSpecs.entrySet()) {
             String key = entry.getKey();
             String rawValue = entry.getValue();
@@ -2003,7 +2006,7 @@ public class RpcServer {
         // Generated from RPC_METHODS, sorted for stable, readable
         // output -- not a separately hand-maintained string anymore.
         String[] sorted = RPC_METHODS.clone();
-        java.util.Arrays.sort(sorted);
+        Arrays.sort(sorted);
         return "\"Available methods: " + String.join(", ", sorted) + "\"";
     }
 
@@ -2237,9 +2240,9 @@ public class RpcServer {
             TxParser.Input in = tx.inputs.get(i);
             if (i > 0) sb.append(",");
             sb.append("{\"coinbase\":").append(coinbase)
-                    .append(",\"txid\":\"").append(hex(in.prevHash)).append("\"")
-                    .append(",\"vout\":").append(in.prevIndex & 0xFFFFFFFFL)
-                    .append(",\"txinwitness\":[");
+              .append(",\"txid\":\"").append(hex(in.prevHash)).append("\"")
+              .append(",\"vout\":").append(in.prevIndex & 0xFFFFFFFFL)
+              .append(",\"txinwitness\":[");
             for (int w = 0; w < in.witness.size(); w++) {
                 if (w > 0) sb.append(",");
                 sb.append("\"").append(hex(in.witness.get(w))).append("\"");
@@ -2251,8 +2254,8 @@ public class RpcServer {
             TxParser.Output o = tx.outputs.get(i);
             if (i > 0) sb.append(",");
             sb.append("{\"value\":").append(coinAmount(o.value)).append(",\"n\":").append(i)
-                    .append(",\"address\":").append(addrJson(o.addrVersion, o.addrHash))
-                    .append(",\"covenant\":").append(ChainJson.covenantJson(o.covenant)).append("}");
+              .append(",\"address\":").append(addrJson(o.addrVersion, o.addrHash))
+              .append(",\"covenant\":").append(ChainJson.covenantJson(o.covenant)).append("}");
         }
         sb.append("],\"blockhash\":").append(blockHash == null ? "null" : "\"" + blockHash + "\"");
         sb.append(",\"confirmations\":").append(blockHash == null ? 0 : Math.max(0, db.getBlockTip() - height + 1));
@@ -2371,14 +2374,14 @@ public class RpcServer {
     private String validateResource(String params) throws RpcException {
         List<String> pl = parseParamList(params);
         if (pl.isEmpty() || pl.size() > 2) throw new RpcException(-1, "validateresource '{\"records\": [{...}]}'");
-        java.util.LinkedHashMap<String, String> top = parseObjectParam(params, 0);
+        LinkedHashMap<String, String> top = parseObjectParam(params, 0);
         String recs = top.get("records");
         if (recs == null) throw new RpcException(-3, "Invalid resource object.");
         List<DnsResource.Record> out = new ArrayList<>();
         List<String> specs = parseStringArrayParam("[" + recs + "]", 0);
         try {
             if (specs != null) for (String spec : specs) {
-                java.util.LinkedHashMap<String, String> f = parseObjectParam("[" + spec + "]", 0);
+                LinkedHashMap<String, String> f = parseObjectParam("[" + spec + "]", 0);
                 String type = unquote(f.get("type"));
                 if (type == null) throw new IllegalArgumentException("Unknown record type.");
                 switch (type) {
@@ -2406,7 +2409,7 @@ public class RpcServer {
         }
     }
 
-    private static String req(java.util.Map<String, String> f, String key) {
+    private static String req(Map<String, String> f, String key) {
         String v = unquote(f.get(key));
         if (v == null) throw new IllegalArgumentException("Missing field: " + key);
         return v;
@@ -2419,7 +2422,7 @@ public class RpcServer {
         int size = pl.isEmpty() ? 10 : parseIntParamOrDefault(params, 0, -1);
         if (size < 1 || size > 63) throw new RpcException(-3, "Invalid length.");
         int height = Math.max(db.getBlockTip() + 1, BlockProcessor.params.auctionStart);
-        java.util.Random rnd = new java.security.SecureRandom();
+        Random rnd = new java.security.SecureRandom();
         for (int i = 0; i < 500_000; i++) {
             char[] c = new char[size];
             for (int j = 0; j < size; j++) c[j] = (char) ('a' + rnd.nextInt(26));
@@ -2470,7 +2473,7 @@ public class RpcServer {
         if (tx == null) throw new RpcException(-22, "TX decode failed");
 
         // keys, by the hash of their public key
-        java.util.Map<String, byte[]> keys = new java.util.HashMap<>();
+        Map<String, byte[]> keys = new HashMap<>();
         if (pl.size() > 2) {
             List<String> secrets = parseStringArrayParam(params, 2);
             if (secrets != null) for (String sec : secrets) {
@@ -2508,12 +2511,12 @@ public class RpcServer {
         }
 
         // coins named by the caller
-        java.util.Map<String, long[]> given = new java.util.HashMap<>();      // outpoint -> {value}
-        java.util.Map<String, byte[]> givenHash = new java.util.HashMap<>();
+        Map<String, long[]> given = new HashMap<>();      // outpoint -> {value}
+        Map<String, byte[]> givenHash = new HashMap<>();
         if (pl.size() > 1) {
             List<String> specs = parseStringArrayParam(params, 1);
             if (specs != null) for (String spec : specs) {
-                java.util.LinkedHashMap<String, String> f = parseObjectParam("[" + spec + "]", 0);
+                LinkedHashMap<String, String> f = parseObjectParam("[" + spec + "]", 0);
                 try {
                     String id = req(f, "txid");
                     int vout = Integer.parseInt(f.get("vout").trim());
@@ -2564,7 +2567,7 @@ public class RpcServer {
 
     /** The transaction with the given per-input witness stacks (inputs at or after {@code upTo} keep theirs). */
     private static TxParser.ParsedTx withWitness(TxParser.ParsedTx tx, List<List<byte[]>> wit, int upTo) {
-        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
         o.write(tx.raw, 0, tx.baseSize);
         for (int i = 0; i < tx.inputs.size(); i++) {
             List<byte[]> st = i < wit.size() ? wit.get(i) : tx.inputs.get(i).witness;
@@ -2701,9 +2704,9 @@ public class RpcServer {
      *  content. Reuses parseParamList's depth-aware splitting, which
      *  already treats { and [ identically for nesting purposes -- it
      *  just needs the outer braces stripped first instead of brackets. */
-    private static java.util.LinkedHashMap<String, String> parseObjectParam(String params, int index) {
+    private static LinkedHashMap<String, String> parseObjectParam(String params, int index) {
         List<String> list = parseParamList(params);
-        java.util.LinkedHashMap<String, String> result = new java.util.LinkedHashMap<>();
+        LinkedHashMap<String, String> result = new LinkedHashMap<>();
         if (index >= list.size()) return result;
         String raw = list.get(index).trim();
         if (!raw.startsWith("{") || !raw.endsWith("}")) return result;

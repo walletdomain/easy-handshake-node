@@ -159,6 +159,14 @@ public class NodeConfig {
      *  database on disk over time, so small disks may turn it off. Web admin: "Keep a verified database snapshot?" */
     public boolean isSnapshotEnabled() { return getBool("snapshot.enabled", true); }
     public boolean isSocketPublic() { return getBool("socket.public", true); }
+    // ── Stratum server (mining pool protocol, like hsd's HandyStratum plugin). Off by default. ──
+    public boolean isStratumEnabled() { return getBool("stratum.enabled", false); }
+    public int     getStratumPort() { return getInt("stratum.port", 3008); }
+    public int     getStratumMaxInbound() { return Math.max(1, getInt("stratum.max.inbound", 50)); }
+    public int     getStratumMaxPerIp() { return Math.max(1, getInt("stratum.max.per.ip", 16)); }
+    /** Starting share difficulty for each connection (hsd's HandyStratum starts at 32). */
+    public int     getStratumDifficulty() { return Math.max(1, getInt("stratum.difficulty", 32)); }
+    public boolean isStratumDynamic() { return getBool("stratum.dynamic", true); }
     /** Most simultaneous wallet connections (handshaking plus established). */
     public int     getSocketMaxClients() { return Math.max(1, getInt("socket.max.clients", 200)); }
     /** Most simultaneous wallet connections from a single IP address. */

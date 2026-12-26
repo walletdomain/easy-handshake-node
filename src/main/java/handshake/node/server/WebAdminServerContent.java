@@ -117,6 +117,7 @@ public final class WebAdminServerContent {
                             <div class="tabs" role="tablist">
                                 <button id="tab-log" type="button" class="tab on" role="tab" aria-selected="true">Live log</button>
                                 <button id="tab-pending" type="button" class="tab" role="tab" aria-selected="false">Pending transactions<span id="pending-badge"></span></button>
+                                <button id="tab-stratum" type="button" class="tab" role="tab" aria-selected="false">Stratum</button>
                             </div>
                             <div class="log-tools">
                                 <input id="log-filter" type="search" placeholder="Filter" aria-label="Filter log lines" spellcheck="false">
@@ -134,6 +135,30 @@ public final class WebAdminServerContent {
                         <div id="pending" class="log pending" tabindex="0">
                             <div id="pending-meta" class="pending-meta">Loading...</div>
                             <div id="pending-list"></div>
+                        </div>
+                        <div id="stratum" class="log pending" tabindex="0">
+                            <div id="stratum-meta" class="pending-meta">Loading...</div>
+                            <div class="st-box">
+                                <label class="st-check"><input id="st-enabled" type="checkbox"><span>Run the Stratum server so mining software (ASIC miners, HandyMiner, the Easy Handshake Miner) can mine on this node. Port <span id="st-port">3008</span> (open it in the firewall). Needs a node restart to take effect.</span></label>
+                                <div id="st-note" class="st-note"></div>
+                                <div class="st-help">Miners log in with one of the accounts below. A block found by an account pays that account's payout address; an account with no payout address pays the node's mining reward address (<span id="st-default">not set</span>). Accounts can only be created here, never by a miner. A miner can log in as ACCOUNT.worker1 to label its machine.</div>
+                            </div>
+                            <div class="st-box">
+                                <div class="st-title">Accounts</div>
+                                <table class="st-table"><thead><tr><th>Account</th><th>Payout address</th><th>Blocks</th><th>Shares</th><th>Last seen</th><th></th></tr></thead><tbody id="st-users"></tbody></table>
+                                <form id="st-form" class="st-form" autocomplete="off">
+                                    <input id="st-name" type="text" placeholder="Account name" spellcheck="false" maxlength="64">
+                                    <input id="st-pass" type="password" placeholder="Password (6 or more characters)" autocomplete="new-password" maxlength="255">
+                                    <input id="st-payout" type="text" placeholder="Payout address (optional, hs1...)" spellcheck="false" class="st-wide">
+                                    <button id="st-save" type="submit">Add account</button>
+                                    <button id="st-clear" type="button" class="ghost">Clear</button>
+                                </form>
+                                <div id="st-err" class="st-err"></div>
+                            </div>
+                            <div class="st-box">
+                                <div class="st-title">Connected miners</div>
+                                <table class="st-table"><thead><tr><th>Login</th><th>Address</th><th>Software</th><th>Share difficulty</th><th>Shares</th><th>Connected</th><th>Last share</th></tr></thead><tbody id="st-miners"></tbody></table>
+                            </div>
                         </div>
                         <button id="log-jump" type="button" class="jump" hidden></button>
                     </section>
@@ -400,6 +425,21 @@ public final class WebAdminServerContent {
             #pending-badge { color: var(--accent); font-weight: 600; margin-left: 0.3rem; }
             .logs.show-pending .log-tools, .logs.show-pending #log, .logs.show-pending #log-jump { display: none; }
             .logs:not(.show-pending) #pending { display: none; }
+            .logs.show-stratum .log-tools, .logs.show-stratum #log, .logs.show-stratum #log-jump, .logs.show-stratum #pending { display: none; }
+            .logs:not(.show-stratum) #stratum { display: none; }
+            .st-box { padding: 0.6rem 0.7rem; border-bottom: 1px solid var(--line); }
+            .st-title { font-weight: 650; color: var(--ink); margin-bottom: 0.35rem; }
+            .st-check { display: flex; gap: 0.5rem; align-items: flex-start; color: var(--ink); }
+            .st-note { color: var(--muted); font-size: 0.8rem; margin-top: 0.3rem; min-height: 1em; }
+            .st-help { color: var(--muted); font-size: 0.8rem; margin-top: 0.4rem; }
+            .st-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+            .st-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 0.15rem 0.4rem 0.15rem 0; }
+            .st-table td { padding: 0.2rem 0.4rem 0.2rem 0; vertical-align: top; overflow-wrap: anywhere; }
+            .st-table td.st-actions { white-space: nowrap; text-align: right; }
+            .st-form { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
+            .st-form input { padding: 0.25rem 0.4rem; min-width: 9rem; }
+            .st-form input.st-wide { flex: 1 1 16rem; }
+            .st-err { color: var(--bad, #c0392b); font-size: 0.82rem; margin-top: 0.3rem; min-height: 1em; }
             .pending { font-family: inherit; font-size: 0.88rem; line-height: 1.45; padding: 0; }
             .pending-meta { padding: 0.5rem 0.7rem; color: var(--muted); font-size: 0.82rem; border-bottom: 1px solid var(--line); }
             .ptx { padding: 0.5rem 0.7rem; border-bottom: 1px solid var(--line); }
@@ -981,17 +1021,140 @@ public final class WebAdminServerContent {
             function setupPendingTab() {
                 $("tab-log").addEventListener("click", () => showLogTab("log"));
                 $("tab-pending").addEventListener("click", () => showLogTab("pending"));
+                $("tab-stratum").addEventListener("click", () => showLogTab("stratum"));
+                setupStratumTab();
             }
 
             function showLogTab(which) {
-                const p = which === "pending";
+                const p = which === "pending", st = which === "stratum";
                 $("pane-logs").classList.toggle("show-pending", p);
-                $("tab-log").classList.toggle("on", !p);
+                $("pane-logs").classList.toggle("show-stratum", st);
+                $("tab-log").classList.toggle("on", !p && !st);
                 $("tab-pending").classList.toggle("on", p);
-                $("tab-log").setAttribute("aria-selected", String(!p));
+                $("tab-stratum").classList.toggle("on", st);
+                $("tab-log").setAttribute("aria-selected", String(!p && !st));
                 $("tab-pending").setAttribute("aria-selected", String(p));
+                $("tab-stratum").setAttribute("aria-selected", String(st));
                 if (pendingTimer) { clearInterval(pendingTimer); pendingTimer = null; }
                 if (p) { loadPending(); pendingTimer = setInterval(loadPending, 3000); }
+                if (st) { loadStratum(); pendingTimer = setInterval(loadStratum, 3000); }
+            }
+
+            /* ---- Stratum tab: accounts for mining software, live miners -------- */
+
+            let stratumEditing = null;
+
+            function setupStratumTab() {
+                $("st-enabled").addEventListener("change", async () => {
+                    const on = $("st-enabled").checked;
+                    $("st-note").textContent = "Saving...";
+                    try {
+                        const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ "stratum.enabled": String(on) }) });
+                        const d = await r.json();
+                        if (!r.ok) throw new Error(d.error || String(r.status));
+                        $("st-note").textContent = d.restartRequired ? "Saved. Restart the node to " + (on ? "start" : "stop") + " the Stratum server." : "Saved.";
+                    } catch (e) { $("st-note").textContent = "Could not save: " + e.message; }
+                });
+                $("st-form").addEventListener("submit", async (ev) => {
+                    ev.preventDefault();
+                    const body = { action: stratumEditing ? "update" : "add", username: $("st-name").value.trim(),
+                        password: $("st-pass").value, payout: $("st-payout").value.trim() };
+                    await stratumUserCall(body);
+                });
+                $("st-clear").addEventListener("click", clearStratumForm);
+            }
+
+            function clearStratumForm() {
+                stratumEditing = null;
+                $("st-name").value = ""; $("st-name").readOnly = false;
+                $("st-pass").value = ""; $("st-pass").placeholder = "Password (6 or more characters)";
+                $("st-payout").value = "";
+                $("st-save").textContent = "Add account";
+                $("st-err").textContent = "";
+            }
+
+            async function stratumUserCall(body) {
+                $("st-err").textContent = "";
+                try {
+                    const r = await fetch("/api/stratum/user", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.error || String(r.status));
+                    if (body.action !== "update" || body.password !== undefined) clearStratumForm();
+                    loadStratum();
+                } catch (e) { $("st-err").textContent = e.message; }
+            }
+
+            function stAgo(sec) {
+                if (sec < 0) return "never";
+                if (sec < 60) return sec + " s ago";
+                if (sec < 3600) return Math.floor(sec / 60) + " min ago";
+                if (sec < 86400) return Math.floor(sec / 3600) + " h ago";
+                return Math.floor(sec / 86400) + " d ago";
+            }
+
+            async function loadStratum() {
+                try {
+                    const r = await fetch("/api/stratum", { cache: "no-store" });
+                    if (!r.ok) throw new Error(String(r.status));
+                    renderStratum(await r.json());
+                } catch (e) {
+                    $("stratum-meta").textContent = "Could not read the Stratum status.";
+                }
+            }
+
+            function stCell(tr, text, cls) {
+                const td = document.createElement("td");
+                td.textContent = text;
+                if (cls) td.className = cls;
+                tr.appendChild(td);
+                return td;
+            }
+
+            function renderStratum(d) {
+                $("stratum-meta").textContent = d.running ? "Stratum server running on port " + d.port + ". " + d.miners.length + " miner(s) connected."
+                    : (d.enabled ? "Stratum is switched on but not running (check the node log)." : "Stratum server is off.");
+                if (document.activeElement !== $("st-enabled")) $("st-enabled").checked = d.enabled;
+                $("st-port").textContent = d.port;
+                $("st-default").textContent = d.defaultAddress || "not set: set a mining reward address first";
+                const ub = $("st-users");
+                while (ub.firstChild) ub.removeChild(ub.firstChild);
+                if (d.users.length === 0) { const tr = document.createElement("tr"); stCell(tr, "No accounts yet. Add one below."); ub.appendChild(tr); }
+                d.users.forEach((u) => {
+                    const tr = document.createElement("tr");
+                    stCell(tr, u.name + (u.enabled ? "" : " (disabled)"));
+                    stCell(tr, u.payout || "the node's reward address");
+                    stCell(tr, fmtNum(u.blocks));
+                    stCell(tr, fmtNum(u.shares));
+                    stCell(tr, u.lastSeen ? stAgo(Math.max(0, Math.floor(Date.now() / 1000) - u.lastSeen)) : "never");
+                    const td = stCell(tr, "", "st-actions");
+                    const mk = (label, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = "ghost"; b.textContent = label; b.addEventListener("click", fn); td.appendChild(b); td.appendChild(document.createTextNode(" ")); };
+                    mk("Edit", () => {
+                        stratumEditing = u.name;
+                        $("st-name").value = u.name; $("st-name").readOnly = true;
+                        $("st-pass").value = ""; $("st-pass").placeholder = "New password (leave empty to keep)";
+                        $("st-payout").value = u.payout;
+                        $("st-save").textContent = "Save changes";
+                        $("st-err").textContent = "";
+                    });
+                    mk(u.enabled ? "Disable" : "Enable", () => stratumUserCall({ action: "update", username: u.name, enabled: String(!u.enabled) }));
+                    mk("Delete", () => { if (confirm("Delete the account " + u.name + "? Miners using it will no longer be able to log in.")) stratumUserCall({ action: "delete", username: u.name }); });
+                    ub.appendChild(tr);
+                });
+                const mb = $("st-miners");
+                while (mb.firstChild) mb.removeChild(mb.firstChild);
+                if (d.miners.length === 0) { const tr = document.createElement("tr"); stCell(tr, "No miners connected."); mb.appendChild(tr); }
+                d.miners.forEach((m) => {
+                    const tr = document.createElement("tr");
+                    stCell(tr, m.login || "(not logged in)");
+                    stCell(tr, m.ip);
+                    stCell(tr, m.agent || "-");
+                    stCell(tr, m.difficulty > 0 ? fmtNum(m.difficulty) : "-");
+                    stCell(tr, fmtNum(m.shares));
+                    stCell(tr, stAgo(m.connected).replace(" ago", ""));
+                    stCell(tr, stAgo(m.lastShare));
+                    mb.appendChild(tr);
+                });
             }
 
             async function loadPending() {

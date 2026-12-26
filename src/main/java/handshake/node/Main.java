@@ -13,6 +13,9 @@ import handshake.node.peer.PeerTable;
 import handshake.node.peer.NodeIdentity;
 
 import handshake.node.server.RpcServer;
+import handshake.node.server.StratumBackends;
+import handshake.node.server.StratumServer;
+import handshake.node.server.StratumUsers;
 import handshake.node.server.WebAdminServer;
 import handshake.node.server.NodeSocketServer;
 
@@ -302,6 +305,25 @@ public class Main {
         rpc.setMempool(mempool);
         System.out.println("[Main] Mempool initialized.");
 
+        // ── 8d. Stratum server (optional; off unless stratum.enabled is set on the web admin) ──────
+        StratumUsers stratumUsers = new StratumUsers(ConfigDB.get().stratumUsersMap());
+        webAdmin.setStratumUsers(stratumUsers);
+        StratumServer stratumServer = null;
+        if (config.isStratumEnabled()) {
+            try {
+                stratumServer = new StratumServer(
+                        new StratumServer.Settings("0.0.0.0", config.getStratumPort(), config.getStratumMaxInbound(),
+                                config.getStratumMaxPerIp(), config.getStratumDifficulty(), config.isStratumDynamic()),
+                        StratumBackends.of(rpc.miningService()), stratumUsers);
+                stratumServer.start();
+                webAdmin.setStratum(stratumServer);
+            } catch (Exception e) {
+                System.err.println("[Main] Stratum server could not start: " + e.getMessage());
+                stratumServer = null;
+            }
+        }
+        final StratumServer stratumFinal = stratumServer;
+
         // ── 9. P2P inbound server ─────────────────────────────────────────────
         P2PServer p2p = new P2PServer(config, identity, sync);
         p2p.start();
@@ -384,6 +406,7 @@ public class Main {
             };
             run.accept("sync.stop", sync::stop);
             run.accept("p2p.stop", p2p::stop);
+            if (stratumFinal != null) run.accept("stratum.stop", stratumFinal::stop);
             run.accept("rpc.stop", rpc::stop);
             run.accept("socketServer.stop", socketServer::stop);
             run.accept("db.commit", db::commit);

@@ -183,6 +183,48 @@ public final class MiningService implements RpcServer.BlockListener {
         return out;
     }
 
+    // ── for the Stratum server (see StratumServer): templates for any reward address, tip, block submission ──
+
+    /** True if the node can build work on its current tip (synced). */
+    public boolean isReady() {
+        int tipH = db.getBlockTip();
+        return tipH >= 0 && db.getHeaderTip() == tipH;
+    }
+
+    /** The default reward address (setting miner.address), or "" if none. */
+    public String defaultRewardAddress() { String a = config.getMinerAddress(); return a == null ? "" : a.trim(); }
+
+    /** Hash of the current block tip, or 32 zero bytes. */
+    public byte[] tipHash() {
+        byte[] th = db.getHeader(db.getBlockTip());
+        return th == null ? new byte[32] : HeaderUtil.hash(th);
+    }
+
+    /** Changes whenever the mempool's set of transactions changes (cheap fingerprint). */
+    public int mempoolSignature() { return poolSignature(); }
+
+    /**
+     * A fresh template paying {@code address} (null or blank: the node's reward address). Not remembered for getwork.
+     * Throws an RPC error when there is no address, the chain is still syncing, or the build fails.
+     */
+    public BlockTemplates.Template buildTemplateFor(String address) throws RpcException {
+        Object[] a = rewardAddress(address == null || address.isBlank() ? null : address.trim());
+        requireReadyChain();
+        byte[] flags = config.getMinerCoinbaseFlags().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            return BlockTemplates.build(db, mempool, (int) a[0], (byte[]) a[1], flags, System.currentTimeMillis() / 1000, powParams());
+        } catch (Exception e) {
+            throw new RpcException(-1, "Could not build template: " + e.getMessage());
+        }
+    }
+
+    /** Hands a solved block to the node exactly like submitblock: null = accepted, else the reason. */
+    public String submitSolvedBlock(byte[] block) {
+        String reason = sync.submitBlock(block);
+        if (reason == null) refresh();
+        return reason;
+    }
+
     // ── getwork / getworklp ──
 
     public String getWork() throws RpcException {

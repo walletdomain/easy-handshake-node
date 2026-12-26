@@ -86,7 +86,7 @@ public class WebAdminServer {
      *  occasionally useful setting, e.g. binding somewhere other than
      *  loopback for a deliberate remote-RPC setup). */
     private static final Set<String> EDITABLE_KEYS = Set.of(
-            "rpc.host", "miner.address", "socket.public", "p2p.log.pings", "snapshot.enabled"
+            "rpc.host", "miner.address", "socket.public", "p2p.log.pings", "snapshot.enabled", "stratum.enabled"
     );
 
     private static final Set<String> REQUIRES_RESTART = Set.of(
@@ -119,6 +119,10 @@ public class WebAdminServer {
 
     public void setChainSync(ChainSync chainSync) { this.chainSync = chainSync; }
     public void setMempool(Mempool mempool) { this.mempool = mempool; }
+    public void setStratum(StratumServer stratum) { this.stratum = stratum; }
+    public void setStratumUsers(StratumUsers users) { this.stratumUsers = users; }
+    private volatile StratumServer stratum;
+    private volatile StratumUsers stratumUsers;
 
     public void start() throws IOException {
         InetSocketAddress addr = new InetSocketAddress(
@@ -134,6 +138,8 @@ public class WebAdminServer {
         server.createContext("/api/peertable", guarded(this::handlePeerTable));
         server.createContext("/api/mempool", this::handleMempool);
         server.createContext("/api/pending", guarded(this::handlePending));
+        server.createContext("/api/stratum", guarded(this::handleStratum));
+        server.createContext("/api/stratum/user", guarded(this::handleStratumUser));
         server.createContext("/api/bans", guarded(this::handleBans));
         server.createContext("/api/bans/unban", guarded(this::handleUnban));
         server.createContext("/api/bans/clear", guarded(this::handleClearBans));
@@ -804,6 +810,81 @@ public class WebAdminServer {
         }
     }
 
+    // ── Stratum accounts and live miners ─────────────────────────────────────
+
+    private void handleStratum(HttpExchange ex) throws IOException {
+        try {
+            if (!ex.getRequestMethod().equals("GET")) { ex.sendResponseHeaders(405, -1); return; }
+            StratumUsers users = stratumUsers;
+            StratumServer st = stratum;
+            StringBuilder sb = new StringBuilder("{");
+            sb.append("\"enabled\":").append(config.isStratumEnabled());
+            sb.append(",\"running\":").append(st != null);
+            sb.append(",\"port\":").append(config.getStratumPort());
+            sb.append(",\"defaultAddress\":\"").append(jsonEscape(config.getMinerAddress())).append("\"");
+            sb.append(",\"users\":[");
+            if (users != null) {
+                boolean first = true;
+                for (StratumUsers.User u : users.list()) {
+                    if (!first) sb.append(",");
+                    first = false;
+                    sb.append("{\"name\":\"").append(jsonEscape(u.name())).append("\"")
+                      .append(",\"payout\":\"").append(jsonEscape(u.payout())).append("\"")
+                      .append(",\"enabled\":").append(u.enabled())
+                      .append(",\"created\":").append(u.created())
+                      .append(",\"blocks\":").append(u.blocks())
+                      .append(",\"shares\":").append(u.shares())
+                      .append(",\"lastSeen\":").append(u.lastSeen()).append("}");
+                }
+            }
+            sb.append("],\"miners\":[");
+            if (st != null) {
+                boolean first = true;
+                for (StratumServer.ConnInfo c : st.connections()) {
+                    if (!first) sb.append(",");
+                    first = false;
+                    sb.append("{\"ip\":\"").append(jsonEscape(c.ip())).append("\"")
+                      .append(",\"login\":\"").append(jsonEscape(c.login())).append("\"")
+                      .append(",\"agent\":\"").append(jsonEscape(c.agent())).append("\"")
+                      .append(",\"difficulty\":").append((long) c.difficulty())
+                      .append(",\"shares\":").append(c.shares())
+                      .append(",\"connected\":").append(c.connectedSec())
+                      .append(",\"lastShare\":").append(c.lastShareSec()).append("}");
+                }
+            }
+            sb.append("]}");
+            respondJson(ex, 200, sb.toString());
+        } finally {
+            ex.close();
+        }
+    }
+
+    /** POST {action: add|update|delete, username, password?, payout?, enabled?} */
+    private void handleStratumUser(HttpExchange ex) throws IOException {
+        try {
+            if (!ex.getRequestMethod().equals("POST")) { ex.sendResponseHeaders(405, -1); return; }
+            if (!originMatchesSelf(ex)) { respondJson(ex, 403, "{\"error\":\"Origin mismatch\"}"); return; }
+            StratumUsers users = stratumUsers;
+            if (users == null) { respondJson(ex, 503, "{\"error\":\"Not ready\"}"); return; }
+            LinkedHashMap<String, String> f = parseFlatJsonObject(readBody(ex));
+            String action = f.getOrDefault("action", ""), name = f.getOrDefault("username", "");
+            String err;
+            switch (action) {
+                case "add" -> err = users.add(name, f.getOrDefault("password", ""), f.getOrDefault("payout", ""));
+                case "update" -> err = users.update(name,
+                        f.containsKey("password") && !f.get("password").isEmpty() ? f.get("password") : null,
+                        f.get("payout"),
+                        f.containsKey("enabled") ? Boolean.valueOf(f.get("enabled")) : null);
+                case "delete" -> err = users.delete(name) ? null : "No such account.";
+                default -> err = "Unknown action.";
+            }
+            if (err != null) respondJson(ex, 400, "{\"error\":\"" + jsonEscape(err) + "\"}");
+            else respondJson(ex, 200, "{\"ok\":true}");
+        } finally {
+            ex.close();
+        }
+    }
+
     private void handleConfig(HttpExchange ex) throws IOException {
         try {
             if (ex.getRequestMethod().equals("GET")) {
@@ -813,6 +894,7 @@ public class WebAdminServer {
                 sb.append(",\"socket.public\":").append(config.isSocketPublic());
                 sb.append(",\"snapshot.enabled\":").append(config.isSnapshotEnabled());
                 sb.append(",\"p2p.log.pings\":\"").append(config.getPingLogMode()).append("\"");
+                sb.append(",\"stratum.enabled\":").append(config.isStratumEnabled());
                 sb.append("}");
                 respondJson(ex, 200, sb.toString());
                 return;
@@ -842,6 +924,7 @@ public class WebAdminServer {
                     }
                     // The form always sends every field, so only a value that actually differs needs a restart.
                     if (REQUIRES_RESTART.contains(key) && !value.equals(config.getRpcHost())) restartRequired = true;
+                    if (key.equals("stratum.enabled") && Boolean.parseBoolean(value) != config.isStratumEnabled()) restartRequired = true;
                 }
 
                 // Only write once every field has validated successfully
@@ -877,6 +960,7 @@ public class WebAdminServer {
             case "rpc.host" -> value.isBlank() ? "Host cannot be empty" : null;
             case "p2p.log.pings" -> (value.equals("slow") || value.equals("all") || value.equals("off")) ? null : "Ping logging must be slow, all or off";
             case "snapshot.enabled" -> (value.equals("true") || value.equals("false")) ? null : "snapshot.enabled must be true or false";
+            case "stratum.enabled" -> (value.equals("true") || value.equals("false")) ? null : "stratum.enabled must be true or false";
             case "socket.public" -> (value.equals("true") || value.equals("false")) ? null : "socket.public must be true or false";
             case "miner.address" -> {
                 String v = value.trim();
@@ -904,7 +988,7 @@ public class WebAdminServer {
         // same-origin when its Origin names a loopback host and is exactly the Host the request was sent to;
         // a page on another site can never satisfy both.
         try {
-            java.net.URI u = java.net.URI.create(origin);
+            URI u = URI.create(origin);
             String scheme = u.getScheme(), host = u.getHost();
             if (!"http".equals(scheme) || host == null) return false;
             boolean loopback = host.equals("localhost") || host.equals("127.0.0.1") || host.equals("[::1]");
