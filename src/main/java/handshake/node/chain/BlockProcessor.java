@@ -102,13 +102,13 @@ public class BlockProcessor {
             // an exploded classes directory (searched recursively -- an earlier
             // version only looked at the top-level folder, missing every
             // sub-package) and for a packaged jar.
-            java.util.TreeMap<String, byte[]> logic = new java.util.TreeMap<>();
+            TreeMap<String, byte[]> logic = new TreeMap<>();
             if (classpathRoot.isDirectory()) {
                 File base = new File(classpathRoot, "handshake/node");
                 collectLogicClasses(classpathRoot.toPath(), base, logic);
             } else {
                 try (java.util.jar.JarFile jar = new java.util.jar.JarFile(classpathRoot)) {
-                    java.util.Enumeration<java.util.jar.JarEntry> e = jar.entries();
+                    Enumeration<java.util.jar.JarEntry> e = jar.entries();
                     while (e.hasMoreElements()) {
                         java.util.jar.JarEntry entry = e.nextElement();
                         String name = entry.getName();
@@ -123,7 +123,7 @@ public class BlockProcessor {
             if (logic.isEmpty()) {
                 throw new IllegalStateException("Found no handshake.node class files under " + classpathRoot);
             }
-            for (java.util.Map.Entry<String, byte[]> en : logic.entrySet()) {
+            for (Map.Entry<String, byte[]> en : logic.entrySet()) {
                 digest.update(en.getKey().getBytes(StandardCharsets.UTF_8));
                 digest.update(en.getValue());
             }
@@ -138,7 +138,7 @@ public class BlockProcessor {
     }
 
     private static void collectLogicClasses(java.nio.file.Path root, File dir,
-                                            java.util.Map<String, byte[]> out) throws java.io.IOException {
+                                            Map<String, byte[]> out) throws java.io.IOException {
         File[] files = dir.listFiles();
         if (files == null) return;
         for (File f : files) {
@@ -305,6 +305,26 @@ public class BlockProcessor {
      *  rejection (a smaller, but still real, follow-on problem). */
     public enum Result { VALID, REJECTED, INTERNAL_ERROR }
 
+    /** Confirmed txids of the block just applied by processInternal(), for the caller to evict after the commit. */
+    private static final ThreadLocal<List<String>> CONFIRMED = new ThreadLocal<>();
+
+    /** Step 4, run only once the block is durably stored: drops its transactions (and anything now unspendable) from the mempool. */
+    private static void evictConfirmed(Mempool mempool, int height) {
+        List<String> confirmedTxids = CONFIRMED.get();
+        CONFIRMED.remove();
+        if (mempool == null || confirmedTxids == null) return;
+        int pendingBefore = mempool.size();
+        int ours = 0;
+        if (pendingBefore > 0) for (String id : confirmedTxids) if (mempool.contains(id)) ours++;
+        mempool.onBlockConnected(confirmedTxids);
+        // One line per block while something is pending, so it is visible whether miners are including our
+        // pending transactions (skipped while the mempool is empty, which includes the initial sync).
+        if (pendingBefore > 0) {
+            System.out.printf("[Mempool] Block %d has %d transactions; %d of them were waiting in our mempool. Pending: %d -> %d%n",
+                    height, confirmedTxids.size(), ours, pendingBefore, mempool.size());
+        }
+    }
+
     private static Result finishUndo(ChainDB db, Result r) { db.abortUndo(); return r; }
 
     /** Applies a block ALL-OR-NOTHING: every change the block makes (coins, names, Urkel tree, undo record, the stored
@@ -316,7 +336,7 @@ public class BlockProcessor {
         db.beginBlockBatch();
         Result result;
         try {
-            result = process(rawBlock, height, db, mempool, bestKnownPeerHeight);
+            result = processNoEvict(rawBlock, height, db, mempool, bestKnownPeerHeight);
             if (result == Result.VALID) {
                 db.saveBlock(rawBlock, height);
                 db.setBlockTip(height);
@@ -325,15 +345,29 @@ public class BlockProcessor {
                 db.discardBlockBatch();
             }
         } catch (Throwable t) {
+            CONFIRMED.remove();
             if (db.blockBatchOpen()) db.discardBlockBatch();
             throw t;
         }
-        if (result == Result.VALID) db.runBetweenBlocksMaintenance(height);
+        if (result == Result.VALID) {
+            evictConfirmed(mempool, height);   // only now: the block is committed
+            db.runBetweenBlocksMaintenance(height);
+        } else {
+            CONFIRMED.remove();
+        }
         return result;
     }
 
+    /** Non-atomic variant (kept for direct callers): validates and applies, then evicts from the mempool at once. */
     public static Result process(byte[] rawBlock, int height,
                                  ChainDB db, Mempool mempool, int bestKnownPeerHeight) {
+        Result r = processNoEvict(rawBlock, height, db, mempool, bestKnownPeerHeight);
+        if (r == Result.VALID) evictConfirmed(mempool, height); else CONFIRMED.remove();
+        return r;
+    }
+
+    private static Result processNoEvict(byte[] rawBlock, int height,
+                                         ChainDB db, Mempool mempool, int bestKnownPeerHeight) {
         try {
             return processInternal(rawBlock, height, db, mempool, bestKnownPeerHeight)
                     ? finishUndo(db, Result.VALID) : finishUndo(db, Result.REJECTED);
@@ -683,19 +717,10 @@ public class BlockProcessor {
         db.endUndo();
         logTimingIfDue(height);
 
-        // Step 4: Evict confirmed transactions from mempool
-        if (mempool != null) {
-            int pendingBefore = mempool.size();
-            int ours = 0;
-            if (pendingBefore > 0) for (String id : confirmedTxids) if (mempool.contains(id)) ours++;
-            mempool.onBlockConnected(confirmedTxids);
-            // One line per block while something is pending, so it is visible whether miners are including our
-            // pending transactions (skipped while the mempool is empty, which includes the initial sync).
-            if (pendingBefore > 0) {
-                System.out.printf("[Mempool] Block %d has %d transactions; %d of them were waiting in our mempool. Pending: %d -> %d%n",
-                        height, confirmedTxids.size(), ours, pendingBefore, mempool.size());
-            }
-        }
+        // Step 4: the confirmed transactions are evicted from the mempool by the CALLER, only after the block is
+        // really on disk (see evictConfirmed): a block that is thrown away at the last moment must not have
+        // removed our pending transactions.
+        CONFIRMED.set(confirmedTxids);
 
         // NOTE: no db.commit() here anymore -- this used to commit after
         // EVERY single block, unbatched, unlike header sync (which
@@ -1434,7 +1459,7 @@ public class BlockProcessor {
      *  the two can never disagree about what a name's leaf looks like. */
     public static UrkelNameState toTreeState(ChainDB.NameEntry entry) {
         UrkelNameState ns = new UrkelNameState();
-        ns.name = entry.name != null ? entry.name.getBytes(java.nio.charset.StandardCharsets.US_ASCII) : new byte[0];
+        ns.name = entry.name != null ? entry.name.getBytes(StandardCharsets.US_ASCII) : new byte[0];
         ns.data = entry.resourceData != null ? entry.resourceData : new byte[0];
         ns.height = entry.height;
         ns.renewal = entry.renewal;
