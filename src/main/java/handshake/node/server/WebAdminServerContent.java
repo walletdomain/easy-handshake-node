@@ -669,6 +669,7 @@ public final class WebAdminServerContent {
               "getnettotals": { params: [] },
               "getnetworkinfo": { params: [] },
               "getpeerinfo": { params: [] },
+              "getpublicpeers": { params: [] },
               "getrawmempool": { params: [
                 {name:"verbose", type:"boolean", required:false}
               ]},

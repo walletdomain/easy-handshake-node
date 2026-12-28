@@ -318,6 +318,7 @@ public class RpcServer {
             "getnettotals",
             "getnetworkinfo",
             "getpeerinfo",
+            "getpublicpeers",
             "getrawmempool",
             "getrawtransaction",
             "gettxout",
@@ -440,6 +441,7 @@ public class RpcServer {
             case "getinfo"         -> getInfo();
             case "getnetworkinfo"  -> getNetworkInfo();
             case "getpeerinfo"     -> getPeerInfo();
+            case "getpublicpeers"  -> PeerTable.get().publicPeersJson();
             case "getconnectioncount" -> getConnectionCount();
             case "ping"             -> ping();
             case "setban"           -> setBan(params);

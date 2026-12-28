@@ -142,7 +142,7 @@ public class PeerTable {
         public boolean banned;             // in-memory only; expires after BAN_DURATION_MS (hsd: 24 h), see PeerTable.expireBan
         public String  banReason;          // in-memory only
         public long    banTime;            // in-memory only
-        public final java.util.ArrayDeque<String> penalties = new java.util.ArrayDeque<>(); // in-memory: last few score-lowering events
+        public final ArrayDeque<String> penalties = new ArrayDeque<>(); // in-memory: last few score-lowering events
         public long    gossipTime;         // ms: newest 'last seen' timestamp any peer announced for this address (0 = unknown)
         public long    lastRecoveryTime;   // in-memory only; when applyDecay last gave this peer another chance
         public String  lastFailureReason = ""; // why the most recent connection attempt failed (short, no '|')
@@ -500,7 +500,7 @@ public class PeerTable {
     private record SeedLine(String brontideKey, String ip, int port, String label) {}
 
     /** ip -> reason, from the "retired|ip|reason" lines of seeds.txt (filled while the file is read). */
-    private static final Map<String, String> RETIRED_SEEDS = new java.util.LinkedHashMap<>();
+    private static final Map<String, String> RETIRED_SEEDS = new LinkedHashMap<>();
 
     /**
      * Seeds are merged additively, so removing a line from seeds.txt never removed the seed from a node that already
@@ -788,7 +788,7 @@ public class PeerTable {
                     stale, brontideOtherPort, plainOtherPort, badAddress, nonIpv4);
         } catch (Exception e) {
             System.out.printf("[PeerTable] ADDR from %s: failed to parse "
-                            + "(%d declared entries, %d byte payload): %s%n",
+                    + "(%d declared entries, %d byte payload): %s%n",
                     fromIp, declared, msg.length, e);
         }
     }
@@ -1005,7 +1005,7 @@ public class PeerTable {
     /** Remembers why a peer lost score (newest last, max 5) so the admin panel can show it. */
     private void notePenalty(Peer r, int delta, String what) {
         synchronized (r.penalties) {
-            r.penalties.addLast(new java.text.SimpleDateFormat("HH:mm:ss").format(new java.util.Date())
+            r.penalties.addLast(new java.text.SimpleDateFormat("HH:mm:ss").format(new Date())
                     + "  -" + delta + "  " + what);
             while (r.penalties.size() > 5) r.penalties.removeFirst();
         }
@@ -1164,7 +1164,7 @@ public class PeerTable {
      */
     public static boolean isStateDependentRejection(String reason) {
         if (reason == null) return false;
-        String r = reason.toLowerCase(java.util.Locale.ROOT);
+        String r = reason.toLowerCase(Locale.ROOT);
         for (String k : new String[] { "-state", "-nonlocal", "bad-open", "bad-bid", "bad-reveal", "bad-redeem",
                 "bad-register", "bad-renewal", "bad-update", "bad-transfer", "bad-finalize", "bad-revoke",
                 "missingorspent", "inputs-spent", "nonfinal", "premature", "txns-covenants", "txns-opens",
@@ -1239,6 +1239,49 @@ public class PeerTable {
         return all;
     }
 
+    /**
+     * The peers worth publishing on the website's network map, as a JSON array (public data only: address, port,
+     * key, how our node has fared with the peer). Peers that are private/invalid addresses, and rows that are not a
+     * dialable listening address (an inbound peer's random source port), are left out. "state" is
+     * "verified" (our last attempt connected), "untested" (known only from gossip, never dialed) or "down"
+     * (banned, or our last attempt failed). Sorted by IP so the output is stable. Nothing here changes any state.
+     */
+    public String publicPeersJson() {
+        List<Peer> all = listAllPeers();
+        all.sort(Comparator.comparing(p -> p.ip));
+        StringBuilder sb = new StringBuilder("[");
+        boolean first = true;
+        String sip = selfIp;
+        if (sip != null && isValidIp(sip)) {
+            sb.append("{\"ip\":\"").append(sip).append("\",\"port\":44806,\"key\":\"")
+              .append(selfKey == null ? "" : selfKey).append("\",\"cleartext\":false,\"seed\":false,\"self\":true,")
+              .append("\"state\":\"verified\",\"successes\":0,\"failures\":0,\"lastSuccess\":0,\"lastFailure\":0,")
+              .append("\"agent\":\"\",\"height\":0,\"score\":100}");
+            first = false;
+        }
+        for (Peer p : all) {
+            if (!isValidIp(p.ip) || p.ip.equals(sip)) continue;
+            boolean clear = !p.hasBrontideKey();
+            if (clear ? p.port != PLAIN_PORT : p.port != 44806) continue;
+            String state;
+            if (p.banned || p.isBlacklisted()) state = "down";
+            else if (p.successCount > 0 && p.lastSuccessTime >= p.lastFailureTime) state = "verified";
+            else if (p.failureCount > 0 || p.lastFailureTime > 0) state = "down";
+            else state = "untested";
+            if (!first) sb.append(',');
+            first = false;
+            sb.append("{\"ip\":\"").append(p.ip).append("\",\"port\":").append(p.port)
+              .append(",\"key\":\"").append(clear ? "" : p.brontideKey.replaceAll("[^a-z0-9]", ""))
+              .append("\",\"cleartext\":").append(clear)
+              .append(",\"seed\":").append(p.isSeed).append(",\"self\":false,\"state\":\"").append(state)
+              .append("\",\"successes\":").append(p.successCount).append(",\"failures\":").append(p.failureCount)
+              .append(",\"lastSuccess\":").append(p.lastSuccessTime).append(",\"lastFailure\":").append(p.lastFailureTime)
+              .append(",\"agent\":\"").append(p.lastAgent == null ? "" : p.lastAgent.replaceAll("[^A-Za-z0-9._:/+ -]", ""))
+              .append("\",\"height\":").append(p.lastHeight).append(",\"score\":").append(p.score).append('}');
+        }
+        return sb.append(']').toString();
+    }
+
     public List<Peer> listBannedPeers() {
         peers.values().forEach(this::expireBan);
         return peers.values().stream().filter(r -> r.banned).toList();
@@ -1283,7 +1326,7 @@ public class PeerTable {
         List<Integer> weights = new ArrayList<>();
         for (String ip : pool) weights.add(Math.max(1, scoreOf(ip)));
 
-        java.util.Random rnd = new java.util.Random();
+        Random rnd = new Random();
         List<String> result = new ArrayList<>(pool.size());
         while (!pool.isEmpty()) {
             int total = weights.stream().mapToInt(Integer::intValue).sum();
